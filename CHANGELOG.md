@@ -9,6 +9,16 @@ All notable changes to this project will be documented in this file.
 See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## Unreleased
+
+### Features
+
+* Add `ThermostatService.get_room_sensors()` returning paired Wyze room
+  sensors with temperature, humidity, battery level, online state, and
+  comfort-control inclusion. Endpoint (`/plugin/earth/get_sub_device`) and
+  payload/field shapes reverse-engineered by [shauntarves/wyze-sdk](https://github.com/shauntarves/wyze-sdk).
+
+- - -
 ## 0.5.0..0.5.26 - 2023-12-08
 
 ### Bug Fixes

@@ -86,6 +86,21 @@ def olive_create_get_payload_irrigation_schedule_runs(
     return {"device_id": device_mac, "nonce": str(nonce)}
 
 
+def olive_create_get_payload_thermostat_subdevice(
+    device_mac: str,
+) -> Dict[str, Any]:
+    """Payload for /plugin/earth/get_sub_device.
+
+    Fetches the room sensors paired with a Wyze thermostat. Shape mirrors
+    the irrigation sub_device-style GET: device_id + nonce only.
+
+    Endpoint reverse-engineered by shauntarves/wyze-sdk
+    (https://github.com/shauntarves/wyze-sdk).
+    """
+    nonce = int(time.time() * 1000)
+    return {"device_id": device_mac, "nonce": str(nonce)}
+
+
 def olive_create_post_payload(
     device_mac: str, device_model: str, prop_key: str, value: Any
 ) -> Dict[str, Any]:

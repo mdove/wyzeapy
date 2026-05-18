@@ -5,7 +5,7 @@
 #  katie@mulliken.net to receive a copy
 import logging
 from enum import Enum
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from .base_service import BaseService
 from ..types import Device, ThermostatProps, DeviceTypes
@@ -40,6 +40,74 @@ class HVACState(Enum):
     COOLING = "cooling"
     HEATING = "heating"
     IDLE = "idle"
+
+
+class RoomSensorBattery(Enum):
+    """Battery level ladder reported by Wyze room sensors.
+
+    Field map reverse-engineered by shauntarves/wyze-sdk
+    (https://github.com/shauntarves/wyze-sdk).
+    """
+
+    UNKNOWN = 0
+    EMPTY = 1
+    LOW = 2
+    HALF = 3
+    FULL = 4
+
+    @classmethod
+    def parse(cls, value: Optional[Any]) -> "RoomSensorBattery":
+        try:
+            return cls(int(value))
+        except (TypeError, ValueError):
+            return cls.UNKNOWN
+
+
+class RoomSensor:
+    """A Wyze room/climate sensor paired with a thermostat.
+
+    Endpoint + field shapes reverse-engineered by shauntarves/wyze-sdk
+    (https://github.com/shauntarves/wyze-sdk).
+    """
+
+    def __init__(self, raw: Dict[str, Any]):
+        self.raw = raw
+        self.mac: str = raw.get("device_id") or raw.get("mac") or ""
+        self.parent_mac: str = raw.get("parent_device_id", "")
+        # The payload may nest props under device_setting / device_params
+        # (varies by firmware). Fall back to top-level fields.
+        props = raw.get("device_setting") or raw.get("device_params") or raw
+
+        # Per shauntarves notes: temperature in hundredths of °F as int/str
+        raw_temp = props.get("temperature")
+        self.temperature: Optional[float] = (
+            float(raw_temp) / 100.0 if raw_temp not in (None, "") else None
+        )
+
+        raw_hum = props.get("humidity")
+        self.humidity: Optional[int] = (
+            int(raw_hum) if raw_hum not in (None, "") else None
+        )
+
+        self.battery: RoomSensorBattery = RoomSensorBattery.parse(props.get("battery"))
+        self.nickname: str = (
+            raw.get("nickname") or raw.get("device_name") or self.mac
+        )
+        # `connect == "connect"` (Wyze’s convention) or `state == "online"`
+        connect = props.get("connect")
+        state = str(props.get("state", "")).lower()
+        self.online: bool = (connect == "connect") or (state == "online")
+        # auto_up / manual_up / manual_down — comfort control inclusion
+        self.comfort_control: str = (
+            raw.get("up") or props.get("up") or "unknown"
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"<RoomSensor {self.nickname!r} mac={self.mac} "
+            f"temp={self.temperature} hum={self.humidity} "
+            f"battery={self.battery.name} online={self.online}>"
+        )
 
 
 class Thermostat(Device):
@@ -143,3 +211,27 @@ class ThermostatService(BaseService):
             "https://wyze-earth-service.wyzecam.com/plugin/earth/set_iot_prop_by_topic"
         )
         return await self._set_iot_prop(url, device, prop.value, value)
+
+    async def get_room_sensors(self, thermostat: Thermostat) -> List[RoomSensor]:
+        """Fetch the Wyze room sensors paired with the given thermostat.
+
+        Endpoint reverse-engineered by shauntarves/wyze-sdk.
+        """
+        response = await self._thermostat_get_sub_device(thermostat)
+        # The Wyze API returns the list under data; defensive coding for
+        # whatever shape Wyze’s server is in this firmware generation.
+        data = response.get("data")
+        if isinstance(data, dict):
+            data = data.get("device_list") or data.get("sub_device_list") or []
+        sensors_raw = data or []
+        return [RoomSensor(s) for s in sensors_raw if s]
+
+    async def _thermostat_get_sub_device(self, device: Device) -> Dict[Any, Any]:
+        """GET /plugin/earth/get_sub_device — list paired room sensors.
+
+        Endpoint reverse-engineered by shauntarves/wyze-sdk
+        (https://github.com/shauntarves/wyze-sdk). Auth/signing pattern
+        mirrors _thermostat_get_iot_prop above.
+        """
+        url = "https://wyze-earth-service.wyzecam.com/plugin/earth/get_sub_device"
+        return await self._get_iot_prop_subdevice(url, device)
