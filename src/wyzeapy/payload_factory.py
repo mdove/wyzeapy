@@ -4,7 +4,7 @@
 #  the license with this file. If not, please write to:
 #  katie@mulliken.net to receive a copy
 import time
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from .const import FORD_APP_KEY
 from .crypto import ford_create_signature
@@ -99,6 +99,54 @@ def olive_create_get_payload_thermostat_subdevice(
     """
     nonce = int(time.time() * 1000)
     return {"device_id": device_mac, "nonce": str(nonce)}
+
+
+def olive_create_get_payload_device_info_batch(
+    parent_device_mac: str,
+    sensor_macs: List[str],
+    model: str,
+    keys: str,
+) -> Dict[str, Any]:
+    """Payload for /plugin/earth/device_info/batch.
+
+    Fetches device metadata (e.g., nickname/device_name) for a list of
+    sub-devices (room sensors) attached to a parent (thermostat).
+
+    Endpoint reverse-engineered by shauntarves/wyze-sdk.
+    """
+    nonce = int(time.time() * 1000)
+    return {
+        "keys": keys,
+        "device_id": ",".join(sensor_macs),
+        "parent_device_id": parent_device_mac,
+        "model": model,
+        "nonce": str(nonce),
+    }
+
+
+def olive_create_get_payload_iot_prop_batch(
+    parent_device_mac: str,
+    sensor_macs: List[str],
+    model: str,
+    keys: str,
+) -> Dict[str, Any]:
+    """Payload for /plugin/earth/get_iot_prop/batch.
+
+    Fetches live readings (temperature, humidity, battery, etc.) for a list
+    of sub-devices (room sensors) attached to a parent (thermostat).
+    Note: uses `did` (not `device_id`) and `parent_did` — Wyze's per-endpoint
+    convention.
+
+    Endpoint reverse-engineered by shauntarves/wyze-sdk.
+    """
+    nonce = int(time.time() * 1000)
+    return {
+        "keys": keys,
+        "did": ",".join(sensor_macs),
+        "parent_did": parent_device_mac,
+        "model": model,
+        "nonce": str(nonce),
+    }
 
 
 def olive_create_post_payload(

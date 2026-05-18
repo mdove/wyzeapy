@@ -43,6 +43,8 @@ from ..payload_factory import (
     olive_create_post_payload_irrigation_quickrun,
     olive_create_get_payload_irrigation_schedule_runs,
     olive_create_get_payload_thermostat_subdevice,
+    olive_create_get_payload_device_info_batch,
+    olive_create_get_payload_iot_prop_batch,
 )
 from ..types import PropertyIDs, Device, DeviceMgmtToggleType
 from ..utils import (
@@ -819,6 +821,68 @@ class BaseService:
         await self._auth_lib.refresh_if_should()
 
         payload = olive_create_get_payload_thermostat_subdevice(device.mac)
+        signature = olive_create_signature(payload, self._auth_lib.token.access_token)
+        headers = {
+            "Accept-Encoding": "gzip",
+            "User-Agent": "myapp",
+            "appid": OLIVE_APP_ID,
+            "appinfo": APP_INFO,
+            "phoneid": PHONE_ID,
+            "access_token": self._auth_lib.token.access_token,
+            "signature2": signature,
+        }
+
+        response_json = await self._auth_lib.get(url, headers=headers, params=payload)
+        check_for_errors_iot(self, response_json)
+        return response_json
+
+    async def _get_device_info_batch(
+        self,
+        url: str,
+        parent: Device,
+        sensor_macs: List[str],
+        model: str,
+        keys: str,
+    ) -> Dict[Any, Any]:
+        """GET /plugin/earth/device_info/batch — fetch metadata (device_name,
+        settings, etc.) for a batch of sub-devices.
+        """
+        await self._auth_lib.refresh_if_should()
+
+        payload = olive_create_get_payload_device_info_batch(
+            parent.mac, sensor_macs, model, keys
+        )
+        signature = olive_create_signature(payload, self._auth_lib.token.access_token)
+        headers = {
+            "Accept-Encoding": "gzip",
+            "User-Agent": "myapp",
+            "appid": OLIVE_APP_ID,
+            "appinfo": APP_INFO,
+            "phoneid": PHONE_ID,
+            "access_token": self._auth_lib.token.access_token,
+            "signature2": signature,
+        }
+
+        response_json = await self._auth_lib.get(url, headers=headers, params=payload)
+        check_for_errors_iot(self, response_json)
+        return response_json
+
+    async def _get_iot_prop_batch(
+        self,
+        url: str,
+        parent: Device,
+        sensor_macs: List[str],
+        model: str,
+        keys: str,
+    ) -> Dict[Any, Any]:
+        """GET /plugin/earth/get_iot_prop/batch — fetch live property values
+        (temperature, humidity, battery, etc.) for a batch of sub-devices.
+        """
+        await self._auth_lib.refresh_if_should()
+
+        payload = olive_create_get_payload_iot_prop_batch(
+            parent.mac, sensor_macs, model, keys
+        )
         signature = olive_create_signature(payload, self._auth_lib.token.access_token)
         headers = {
             "Accept-Encoding": "gzip",
