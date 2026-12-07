@@ -4,7 +4,7 @@
 #  the license with this file. If not, please write to:
 #  katie@mulliken.net to receive a copy
 import time
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from .const import FORD_APP_KEY
 from .crypto import ford_create_signature
@@ -88,6 +88,51 @@ def olive_create_get_payload_irrigation_device_info(
     payload = olive_create_get_payload_irrigation(device_mac)
     payload["keys"] = keys
     return payload
+
+
+def olive_create_get_payload_thermostat_subdevice(
+    device_mac: str,
+) -> Dict[str, Any]:
+    """Payload for /plugin/earth/get_sub_device.
+
+    Fetches the room sensors paired with a Wyze thermostat: device_id + nonce
+    only. Endpoint reverse-engineered by shauntarves/wyze-sdk.
+    """
+    nonce = int(time.time() * 1000)
+    return {"device_id": device_mac, "nonce": str(nonce)}
+
+
+def olive_create_get_payload_device_info_batch(
+    parent_device_mac: str, sensor_macs: List[str], model: str, keys: str
+) -> Dict[str, Any]:
+    """Payload for /plugin/earth/device_info/batch (sub-device metadata such
+    as nickname). Endpoint reverse-engineered by shauntarves/wyze-sdk.
+    """
+    nonce = int(time.time() * 1000)
+    return {
+        "keys": keys,
+        "device_id": ",".join(sensor_macs),
+        "parent_device_id": parent_device_mac,
+        "model": model,
+        "nonce": str(nonce),
+    }
+
+
+def olive_create_get_payload_iot_prop_batch(
+    parent_device_mac: str, sensor_macs: List[str], model: str, keys: str
+) -> Dict[str, Any]:
+    """Payload for /plugin/earth/get_iot_prop/batch (sub-device live
+    readings). Note Wyze uses `did`/`parent_did` here, not `device_id`.
+    Endpoint reverse-engineered by shauntarves/wyze-sdk.
+    """
+    nonce = int(time.time() * 1000)
+    return {
+        "keys": keys,
+        "did": ",".join(sensor_macs),
+        "parent_did": parent_device_mac,
+        "model": model,
+        "nonce": str(nonce),
+    }
 
 
 def olive_create_post_payload_irrigation_stop(

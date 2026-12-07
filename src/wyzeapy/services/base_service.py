@@ -46,6 +46,9 @@ from ..payload_factory import (
     olive_create_post_payload_irrigation_stop,
     olive_create_post_payload_irrigation_quickrun,
     olive_create_get_payload_irrigation_schedule_runs,
+    olive_create_get_payload_thermostat_subdevice,
+    olive_create_get_payload_device_info_batch,
+    olive_create_get_payload_iot_prop_batch,
 )
 from ..types import PropertyIDs, Device, DeviceMgmtToggleType
 from ..utils import (
@@ -869,6 +872,55 @@ class BaseService:
         check_for_errors_iot(self, response_json)
 
         return response_json
+
+    async def _olive_signed_get(
+        self, url: str, payload: Dict[str, Any]
+    ) -> Dict[Any, Any]:
+        """Signed olive GET with an arbitrary payload (same auth/signing as
+        _get_iot_prop). Used for thermostat room-sensor sub-device calls.
+        """
+        await self._auth_lib.refresh_if_should()
+
+        access_token = self._auth_lib.require_token().access_token
+        signature = olive_create_signature(payload, access_token)
+        headers = {
+            "Accept-Encoding": "gzip",
+            "User-Agent": "myapp",
+            "appid": OLIVE_APP_ID,
+            "appinfo": APP_INFO,
+            "phoneid": PHONE_ID,
+            "access_token": access_token,
+            "signature2": signature,
+        }
+
+        response_json = await self._auth_lib.get(url, headers=headers, params=payload)
+
+        check_for_errors_iot(self, response_json)
+
+        return response_json
+
+    async def _get_iot_prop_subdevice(self, url: str, device: Device) -> Dict[Any, Any]:
+        """GET children of a parent device (e.g. thermostat room sensors)."""
+        payload = olive_create_get_payload_thermostat_subdevice(device.mac)
+        return await self._olive_signed_get(url, payload)
+
+    async def _get_device_info_batch(
+        self, url: str, parent: Device, sensor_macs: List[str], model: str, keys: str
+    ) -> Dict[Any, Any]:
+        """GET /plugin/earth/device_info/batch for a batch of sub-devices."""
+        payload = olive_create_get_payload_device_info_batch(
+            parent.mac, sensor_macs, model, keys
+        )
+        return await self._olive_signed_get(url, payload)
+
+    async def _get_iot_prop_batch(
+        self, url: str, parent: Device, sensor_macs: List[str], model: str, keys: str
+    ) -> Dict[Any, Any]:
+        """GET /plugin/earth/get_iot_prop/batch for a batch of sub-devices."""
+        payload = olive_create_get_payload_iot_prop_batch(
+            parent.mac, sensor_macs, model, keys
+        )
+        return await self._olive_signed_get(url, payload)
 
     async def _get_air_prop(
         self, url: str, device: Device, prop_names: str

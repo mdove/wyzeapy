@@ -1,6 +1,6 @@
 [project]
 name = "wyzeapy"
-version = "0.9.3"
+version = "0.9.3.post1+roomsensors"
 description = "A library for interacting with Wyze devices"
 authors = [
     { name = "Katie Mulliken", email = "katie@mulliken.net" },

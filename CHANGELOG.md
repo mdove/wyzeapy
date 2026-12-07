@@ -9,6 +9,13 @@ All notable changes to this project will be documented in this file.
 See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## 0.9.3.post1+roomsensors - 2026-12-07 (mdove fork)
+
+### Features
+
+* Add `ThermostatService.get_room_sensors()` returning `RoomSensor` objects (nickname, temperature, humidity, battery, online) for Wyze room sensors paired with a thermostat, via `get_sub_device`, `device_info/batch` and `get_iot_prop/batch` (endpoints reverse-engineered by shauntarves/wyze-sdk)
+
+- - -
 ## 0.9.3 - 2026-12-02
 
 ### Bug Fixes

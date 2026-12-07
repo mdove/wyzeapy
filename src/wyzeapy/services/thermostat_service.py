@@ -5,9 +5,12 @@
 #  katie@mulliken.net to receive a copy
 import logging
 from enum import Enum
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+
+import aiohttp
 
 from .base_service import BaseService
+from ..exceptions import UnknownApiError
 from ..types import Device, ThermostatProps, DeviceTypes
 
 _LOGGER = logging.getLogger(__name__)
@@ -40,6 +43,93 @@ class HVACState(Enum):
     COOLING = "cooling"
     HEATING = "heating"
     IDLE = "idle"
+
+
+class RoomSensorBattery(Enum):
+    """Battery level ladder reported by Wyze room sensors.
+
+    Field map reverse-engineered by shauntarves/wyze-sdk.
+    """
+
+    UNKNOWN = 0
+    EMPTY = 1
+    LOW = 2
+    HALF = 3
+    FULL = 4
+
+    @classmethod
+    def parse(cls, value: Optional[Any]) -> "RoomSensorBattery":
+        if value is None:
+            return cls.UNKNOWN
+        try:
+            return cls(int(value))
+        except (TypeError, ValueError):
+            return cls.UNKNOWN
+
+
+class RoomSensor:
+    """A Wyze room/climate sensor paired with a thermostat.
+
+    Assembled from three Wyze API calls (see ThermostatService.get_room_sensors),
+    merged into a single dict:
+      raw                      - fields from /plugin/earth/get_sub_device
+      raw['device_setting']    - fields from /plugin/earth/device_info/batch
+                                 e.g. {'device_name': 'Office Sensor'}
+      raw['device_params']     - fields from /plugin/earth/get_iot_prop/batch
+                                 e.g. {'temperature': '7854', 'humidity': '24',
+                                       'battery': '4', 'iot_state': '...'}
+
+    Endpoint shapes reverse-engineered by shauntarves/wyze-sdk.
+    """
+
+    def __init__(self, raw: Dict[str, Any]):
+        self.raw = raw
+        self.mac: str = raw.get("device_id") or raw.get("mac") or ""
+        self.parent_mac: str = raw.get("parent_device_id", "")
+
+        params = raw.get("device_params") or {}
+        settings = raw.get("device_setting") or {}
+
+        # Temperature is reported as an int string in hundredths of a degree.
+        raw_temp = params.get("temperature")
+        self.temperature: Optional[float] = (
+            float(raw_temp) / 100.0 if raw_temp not in (None, "") else None
+        )
+
+        raw_hum = params.get("humidity")
+        self.humidity: Optional[int] = (
+            int(raw_hum) if raw_hum not in (None, "") else None
+        )
+
+        self.battery: RoomSensorBattery = RoomSensorBattery.parse(params.get("battery"))
+        self.temperature_unit: str = params.get("temperature_unit", "F")
+
+        self.nickname: str = (
+            settings.get("device_name")
+            or raw.get("nickname")
+            or raw.get("device_name")
+            or self.mac
+        )
+
+        # iot_state is the sensor's connectivity ('connected'/'disconnected').
+        iot_state = params.get("iot_state")
+        if iot_state is not None:
+            self.online: bool = iot_state == "connected"
+        else:
+            connect = raw.get("connect")
+            state = str(raw.get("state", "")).lower()
+            self.online = (connect == "connect") or (state == "online")
+
+        # auto_up / manual_up / manual_down - comfort-control inclusion. Stored
+        # on the thermostat (sensor_using/sensor_state); not fetched yet.
+        self.comfort_control: str = raw.get("up") or "unknown"
+
+    def __repr__(self) -> str:
+        return (
+            f"<RoomSensor {self.nickname!r} mac={self.mac} "
+            f"temp={self.temperature} hum={self.humidity} "
+            f"battery={self.battery.name} online={self.online}>"
+        )
 
 
 class Thermostat(Device):
@@ -146,3 +236,110 @@ class ThermostatService(BaseService):
             "https://wyze-earth-service.wyzecam.com/plugin/earth/set_iot_prop_by_topic"
         )
         return await self._set_iot_prop(url, device, prop.value, value)
+
+    async def get_room_sensors(self, thermostat: Thermostat) -> List[RoomSensor]:
+        """Fetch Wyze room sensors paired with the given thermostat, merged
+        with their live readings.
+
+        Sequence (reverse-engineered by shauntarves/wyze-sdk):
+          1. /plugin/earth/get_sub_device - discover paired sensor MACs
+          2. /plugin/earth/device_info/batch - nicknames (best effort)
+          3. /plugin/earth/get_iot_prop/batch - live temp/humidity/battery
+             (best effort)
+
+        Steps 2 and 3 degrade gracefully on API/HTTP errors so a flaky
+        enrichment call doesn't drop the sensors; access-token errors still
+        propagate so the caller's token refresh logic runs.
+        """
+        discover = await self._thermostat_get_sub_device(thermostat)
+        data = discover.get("data")
+        if isinstance(data, dict):
+            data = data.get("device_list") or data.get("sub_device_list") or []
+        sensors_raw = list(data or [])
+        if not sensors_raw:
+            return []
+
+        sensor_macs = [s["device_id"] for s in sensors_raw if s.get("device_id")]
+        # Sub-devices report product_model "CO_TH1" with parent_device_id
+        # pointing at the CO_EA1 thermostat; the batch calls take the
+        # thermostat's model.
+        parent_model = thermostat.product_model
+
+        try:
+            info_response = await self._thermostat_get_device_info_batch(
+                thermostat, sensor_macs, parent_model, keys="device_name"
+            )
+            info_by_did = _rows_by_id(
+                info_response.get("data"), ("deviceId", "device_id")
+            )
+        except (UnknownApiError, aiohttp.ClientError) as e:
+            _LOGGER.debug(f"get_room_sensors: device_info/batch failed: {e}")
+            info_by_did = {}
+
+        try:
+            prop_response = await self._thermostat_get_iot_prop_batch(
+                thermostat,
+                sensor_macs,
+                parent_model,
+                keys="temperature,humidity,temperature_unit,battery,iot_state",
+            )
+            prop_by_did = _rows_by_id(prop_response.get("data"), ("did", "device_id"))
+        except (UnknownApiError, aiohttp.ClientError) as e:
+            _LOGGER.debug(f"get_room_sensors: get_iot_prop/batch failed: {e}")
+            prop_by_did = {}
+
+        for s in sensors_raw:
+            did = s.get("device_id")
+            if did in info_by_did:
+                info_row = info_by_did[did]
+                s["device_setting"] = info_row.get("settings") or info_row
+            if did in prop_by_did:
+                prop_row = prop_by_did[did]
+                # Wyze sometimes nests props under 'props', sometimes flat.
+                s["device_params"] = prop_row.get("props") or prop_row
+
+        return [RoomSensor(s) for s in sensors_raw if s]
+
+    async def _thermostat_get_sub_device(self, device: Device) -> Dict[Any, Any]:
+        """GET /plugin/earth/get_sub_device - list paired room sensors."""
+        url = "https://wyze-earth-service.wyzecam.com/plugin/earth/get_sub_device"
+        return await self._get_iot_prop_subdevice(url, device)
+
+    async def _thermostat_get_device_info_batch(
+        self,
+        thermostat: Thermostat,
+        sensor_macs: List[str],
+        parent_model: str,
+        keys: str,
+    ) -> Dict[Any, Any]:
+        """GET /plugin/earth/device_info/batch - sub-device metadata."""
+        url = "https://wyze-earth-service.wyzecam.com/plugin/earth/device_info/batch"
+        return await self._get_device_info_batch(
+            url, thermostat, sensor_macs, parent_model, keys
+        )
+
+    async def _thermostat_get_iot_prop_batch(
+        self,
+        thermostat: Thermostat,
+        sensor_macs: List[str],
+        parent_model: str,
+        keys: str,
+    ) -> Dict[Any, Any]:
+        """GET /plugin/earth/get_iot_prop/batch - sub-device live properties."""
+        url = "https://wyze-earth-service.wyzecam.com/plugin/earth/get_iot_prop/batch"
+        return await self._get_iot_prop_batch(
+            url, thermostat, sensor_macs, parent_model, keys
+        )
+
+
+def _rows_by_id(data: Any, id_keys: tuple) -> Dict[str, Dict[str, Any]]:
+    """Index a batch-endpoint response (list, or dict with 'device_list') by
+    the first present id key."""
+    if isinstance(data, dict):
+        data = data.get("device_list") or []
+    out: Dict[str, Dict[str, Any]] = {}
+    for row in data or []:
+        did = next((row.get(k) for k in id_keys if row.get(k)), None)
+        if did:
+            out[did] = row
+    return out

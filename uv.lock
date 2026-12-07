@@ -857,7 +857,7 @@ wheels = [
 
 [[package]]
 name = "wyzeapy"
-version = "0.9.3"
+version = "0.9.3.post1+roomsensors"
 source = { editable = "." }
 dependencies = [
     { name = "aiodns" },
